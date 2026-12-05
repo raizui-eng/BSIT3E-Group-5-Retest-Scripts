@@ -24,8 +24,8 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
-TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
+URL = "https://automaticleaddistribution.onrender.com/"
+TELEMARKETER = ("garciaraicanlas18@gmail.com", "Qa#Agent401!2026")  # created by TC-017 (raizagarcia2918@gmail.com has 15 leads)
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")
 
@@ -115,10 +115,19 @@ def xp(t):
 
 
 def vis(by, sel):
+    """Visible elements. An element that disappears while we look (page re-draw) is simply skipped."""
+    out = []
     try:
-        return [e for e in driver.find_elements(by, sel) if e.is_displayed()]
+        found = driver.find_elements(by, sel)
     except Exception:
-        return []
+        return out
+    for e in found:
+        try:
+            if e.is_displayed():
+                out.append(e)
+        except Exception:
+            pass
+    return out
 
 
 def first_vis(by, sel, timeout=10):
@@ -304,7 +313,10 @@ def is_success(t):
 def feedback_texts():
     out = []
     for e in vis(By.CSS_SELECTOR, FEEDBACK_SEL):
-        t = (e.text or "").strip()
+        try:
+            t = (e.text or "").strip()
+        except Exception:  # the message disappeared while we read it
+            continue
         if t and t not in out:
             out.append(t)
     return out

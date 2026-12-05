@@ -24,7 +24,7 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
+URL = "https://automaticleaddistribution.onrender.com/"
 TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")
@@ -115,10 +115,19 @@ def xp(t):
 
 
 def vis(by, sel):
+    """Visible elements. An element that disappears while we look (page re-draw) is simply skipped."""
+    out = []
     try:
-        return [e for e in driver.find_elements(by, sel) if e.is_displayed()]
+        found = driver.find_elements(by, sel)
     except Exception:
-        return []
+        return out
+    for e in found:
+        try:
+            if e.is_displayed():
+                out.append(e)
+        except Exception:
+            pass
+    return out
 
 
 def first_vis(by, sel, timeout=10):
@@ -304,7 +313,10 @@ def is_success(t):
 def feedback_texts():
     out = []
     for e in vis(By.CSS_SELECTOR, FEEDBACK_SEL):
-        t = (e.text or "").strip()
+        try:
+            t = (e.text or "").strip()
+        except Exception:  # the message disappeared while we read it
+            continue
         if t and t not in out:
             out.append(t)
     return out
@@ -705,16 +717,17 @@ EXPECTED_LABELS = ["name", "type", "phone number", "street address", "city", "po
 KNOWN_TYPOS = ["neme", "phone nomber", "street adress", "enail address"]
 
 
-def lead_row_visible(timeout=60):
-    """The list loads slowly: keep looking (and re-searching) for up to `timeout` seconds."""
+def lead_row_visible(timeout=120):
+    """The list loads slowly. Search ONCE and wait patiently - typing the search again every few seconds
+    cancels the answer that is still on its way. Search again only after a long wait."""
     end = time.time() + timeout
-    while True:
-        row = find_row(LEAD["name"], 8)
-        if row or time.time() >= end:
-            return row
+    row = find_row(LEAD["name"], 45)
+    while not row and time.time() < end:
         info("lead not listed yet (page may still be loading) - searching again...")
         wait_loaded()
         search(LEAD["name"])
+        row = find_row(LEAD["name"], 40)
+    return row
 
 
 def s1():
@@ -755,12 +768,15 @@ def s3():
     ok = False
     end = time.time() + 60  # the save is slow: wait for the message instead of giving up after 20 s
     while time.time() < end:
-        if text_visible("New lead added!", 0) or success_signal():
-            ok = True
-            break
-        if invalid_fields():
-            break
-        time.sleep(0.5)
+        try:
+            if text_visible("New lead added!", 0) or success_signal():
+                ok = True
+                break
+            if invalid_fields():
+                break
+        except Exception:  # the message disappeared while we looked at it
+            pass
+        time.sleep(0.3)
     shot("Step3_Submit")
     record("Step 3: Click Submit - a success message is displayed", ok, "" if ok else f"feedback: {feedback_texts()}")
     try:

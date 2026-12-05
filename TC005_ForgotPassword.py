@@ -24,7 +24,7 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
+URL = "https://automaticleaddistribution.onrender.com/"
 TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")

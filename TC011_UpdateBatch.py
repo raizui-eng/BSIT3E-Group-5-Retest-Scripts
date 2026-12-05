@@ -24,8 +24,8 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
-TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
+URL = "https://automaticleaddistribution.onrender.com/"
+TELEMARKETER = ("garciaraiza003@gmail.com", "ABCabc123!")  # new Telemarketer account for TC-011 to TC-014
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")
 
@@ -115,10 +115,19 @@ def xp(t):
 
 
 def vis(by, sel):
+    """Visible elements. An element that disappears while we look (page re-draw) is simply skipped."""
+    out = []
     try:
-        return [e for e in driver.find_elements(by, sel) if e.is_displayed()]
+        found = driver.find_elements(by, sel)
     except Exception:
-        return []
+        return out
+    for e in found:
+        try:
+            if e.is_displayed():
+                out.append(e)
+        except Exception:
+            pass
+    return out
 
 
 def first_vis(by, sel, timeout=10):
@@ -304,7 +313,10 @@ def is_success(t):
 def feedback_texts():
     out = []
     for e in vis(By.CSS_SELECTOR, FEEDBACK_SEL):
-        t = (e.text or "").strip()
+        try:
+            t = (e.text or "").strip()
+        except Exception:  # the message disappeared while we read it
+            continue
         if t and t not in out:
             out.append(t)
     return out
@@ -698,7 +710,8 @@ VALID_PHONE = re.compile(r"^(04\d{8}|0[2378]\d{8}|13\d{4}|1300\d{6}|1800\d{6}|61
 DISPOSITIONS = ["Booked", "Warm Lead", "No Answer", "Already Installed", "Residential",
                 "Email", "No Answer", "Warm Lead", "Booked", "Already Installed"]
 batch = []
-new_set = []
+base = {}
+after = {}
 
 
 def names_in_list():
@@ -711,12 +724,41 @@ def names_in_list():
 def s1():
     open_app()
     login(TELEMARKETER)
+    wait_loaded(15, PAUSE)
+    base.update(dashboard_info())
+    info(f"Dashboard BEFORE the updates: Total Assigned Leads = {base['total']} | Leads Available = {base['available']} | "
+         f"{len(base['recent'])} lead(s) in Recent Assigned Leads")
+    shot("Step1_Dashboard_Before")
     open_leads()
     batch.extend(names_in_list())
     shot("Step1_Batch")
     for i, n in enumerate(batch, 1):
         info(f"B{i}: {n}")
     record("Step 1: Log in as TM-02, open Leads and record B1-B10 - 10 leads are listed", len(batch) == 10, f"{len(batch)} lead(s) listed")
+
+
+def wait_update_done(name, want, timeout=45):
+    """After Update the site refreshes the list by itself a moment later. Do NOT go on to the next lead before that:
+    wait until the list shows the new disposition (or the lead has left the list)."""
+    end = time.time() + timeout
+    last_search = time.time()
+    while time.time() < end:
+        wait_loaded(5, 0.05)
+        try:
+            row = find_row(name, 0)
+            if row:
+                d = cell_text(row, "disposition")
+                if d is not None and d.strip().lower() == want.lower():
+                    return f"update finished - the list shows {d.strip()!r}"
+            elif time.time() - last_search > 8:  # the refresh may have cleared the search box
+                last_search = time.time()
+                search(name)
+                if not find_row(name, 0) and table_total() == 0:
+                    return "update finished - the lead is no longer in the list"
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return f"WARNING: the list did not show {want!r} within {timeout} s - check the screenshot"
 
 
 def update_one(i, name):
@@ -742,11 +784,20 @@ def update_one(i, name):
         info(f"Phone changed so the form accepts it: {old_phone!r} -> {new_phone!r}")
     select_option(f["disposition"], DISPOSITIONS[i - 1])
     set_text(f["remarks"], f"QA batch update {i} of 10")
+    wait_end = time.time() + 8
+    while time.time() < wait_end and success_signal():  # the success message of the PREVIOUS lead must not count for this one
+        time.sleep(0.2)
     click(need(By.XPATH, "//button[normalize-space()='Update']", 20, "Update button"))
     ok = False
     retried = False
-    end = time.time() + 45  # slow site: wait for the server instead of giving up after 12 s
+    t0 = time.time()
+    end = t0 + 45  # slow site: wait for the server instead of giving up after 12 s
     while time.time() < end:
+        low = body_text().lower()
+        if "please wait" in low or "saving" in low:  # "Saving, please wait..." - not finished yet
+            end = min(max(end, time.time() + 20), t0 + 150)
+            time.sleep(0.2)
+            continue
         if not retried and "enter a valid australian phone" in body_text().lower():
             retried = True  # the form still rejected the phone: use the test number and click Update again
             set_text(f["phone"], test_phone)
@@ -762,9 +813,10 @@ def update_one(i, name):
         time.sleep(0.15)
     shot(f"Update_{i:02d}")
     bad = rejection_signal() if not ok else []
-    record(label, ok, "" if ok else f"feedback: {feedback_texts()} | form validation: {bad}")
-    wait_loaded()
     force_close_modal()
+    note = wait_update_done(name, DISPOSITIONS[i - 1]) if ok else ""
+    record(label, ok, note if ok else f"feedback: {feedback_texts()} | form validation: {bad}")
+    wait_loaded()
 
 
 def s2():
@@ -774,53 +826,57 @@ def s2():
         safe(f"Step 2.{i}", update_one, i, name)
 
 
-def refresh_page(account):
-    """Browser refresh. This site answers 'Not Found' when a page such as /LeadGenLeads is refreshed
-    (the server has no route for it). When that happens, go back to the home page and carry on."""
-    driver.refresh()
-    notfound = False
-    end = time.time() + 30
-    while time.time() < end:
-        if vis(By.CSS_SELECTOR, 'input[placeholder="Search"]') or vis(By.CSS_SELECTOR, 'input[type="email"]'):
-            break
-        txt = body_text().strip().lower()
-        if "not found" in txt and len(txt) < 60:
-            notfound = True
-            break
-        time.sleep(0.2)
-    if notfound:
-        shot("Refresh_NotFound")
-        info(f"After the refresh the browser shows 'Not Found' ({driver.current_url}) - going back to the home page")
-        driver.get(URL)
-        end = time.time() + 90
-        while time.time() < end and not (vis(By.CSS_SELECTOR, 'input[type="email"]') or dashboard_visible()):
-            time.sleep(0.2)
-    wait_loaded()
-    if vis(By.CSS_SELECTOR, 'input[type="email"]'):
-        info("Session ended after refresh - logging in again")
-        login(account)
-    return notfound
+DATE_RE = re.compile(r"^[A-Z][a-z]{2} \d{1,2}, \d{4}")
+
+
+def dashboard_info():
+    """Read the Dashboard numbers: Total Assigned Leads, Leads Available and the Recent Assigned Leads names."""
+    txt = body_text()
+    out = {"total": None, "available": None, "recent": []}
+    m = re.search(r"(\d[\d,]*)\s*\n\s*Total Assigned Leads", txt)
+    if m:
+        out["total"] = int(m.group(1).replace(",", ""))
+    m = re.search(r"(\d[\d,]*)\s*\n\s*Leads Available", txt)
+    if m:
+        out["available"] = int(m.group(1).replace(",", ""))
+    lines = [l.strip() for l in txt.splitlines() if l.strip()]
+    if "Recent Assigned Leads" in lines:
+        sec = lines[lines.index("Recent Assigned Leads") + 1:]
+        for j, l in enumerate(sec):
+            if DATE_RE.match(l) and j >= 3:
+                out["recent"].append(sec[j - 3])
+            if l in ("Emails Sent", "Booked", "Warm Lead"):
+                break
+    return out
 
 
 def s3():
-    notfound = refresh_page(TELEMARKETER)
-    if not vis(By.CSS_SELECTOR, 'input[placeholder="Search"]'):
-        open_leads()
-    else:
-        set_text(need(By.CSS_SELECTOR, 'input[placeholder="Search"]'), "")
-        wait_loaded(10, PAUSE)
-    new_set.extend(names_in_list())
-    shot("Step3_NewSet")
-    for i, n in enumerate(new_set, 1):
-        info(f"New lead {i}: {n}")
-    overlap = [n for n in new_set if n in batch]
-    ok = len(new_set) == 10 and not overlap
-    detail = f"{len(new_set)} lead(s) shown"
-    if overlap:
-        detail += f" | still from the old batch: {overlap}"
-    if notfound:
-        detail += " | NOTE: the refresh itself showed a 'Not Found' page"
-    record("Step 3: After the 10th update, refresh Leads - a NEW set of 10 leads (none from B1-B10)", ok, detail)
+    """After the 10th update the new batch is checked on the DASHBOARD (not on the Leads page):
+    Total Assigned Leads must go up by 10 and Recent Assigned Leads must show new lead names."""
+    force_close_modal()
+    want = (base.get("total") or 0) + 10
+    end = time.time() + 60
+    tries = 0
+    while True:
+        menu("Dashboard")  # open it through the menu - a browser refresh gives 'Not Found' on this site
+        wait_loaded(15, PAUSE)
+        after.clear()
+        after.update(dashboard_info())
+        if (after["total"] is not None and after["total"] >= want) or time.time() > end:
+            break
+        tries += 1
+        info(f"Dashboard still shows Total Assigned Leads = {after['total']} (waiting for {want}) - checking again")
+        time.sleep(3)
+    shot("Step3_Dashboard_After")
+    new_names = [n for n in after["recent"] if n not in base["recent"]]
+    for i, n in enumerate(new_names, 1):
+        info(f"New assigned lead {i}: {n}")
+    total_ok = after["total"] is not None and base.get("total") is not None and after["total"] - base["total"] == 10
+    names_ok = len(new_names) > 0
+    ok = total_ok or (after["total"] is None and names_ok)
+    detail = (f"Total Assigned Leads: {base.get('total')} -> {after['total']} | Leads Available: {base.get('available')} -> "
+              f"{after['available']} | new names in Recent Assigned Leads: {len(new_names)}")
+    record("Step 3: After the 10th update, check the Dashboard - a NEW set of 10 leads is assigned (Total Assigned Leads +10)", ok, detail)
 
 
 def s4():

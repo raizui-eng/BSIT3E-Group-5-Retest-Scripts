@@ -24,7 +24,7 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
+URL = "https://automaticleaddistribution.onrender.com/"
 TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")
@@ -115,10 +115,19 @@ def xp(t):
 
 
 def vis(by, sel):
+    """Visible elements. An element that disappears while we look (page re-draw) is simply skipped."""
+    out = []
     try:
-        return [e for e in driver.find_elements(by, sel) if e.is_displayed()]
+        found = driver.find_elements(by, sel)
     except Exception:
-        return []
+        return out
+    for e in found:
+        try:
+            if e.is_displayed():
+                out.append(e)
+        except Exception:
+            pass
+    return out
 
 
 def first_vis(by, sel, timeout=10):
@@ -304,7 +313,10 @@ def is_success(t):
 def feedback_texts():
     out = []
     for e in vis(By.CSS_SELECTOR, FEEDBACK_SEL):
-        t = (e.text or "").strip()
+        try:
+            t = (e.text or "").strip()
+        except Exception:  # the message disappeared while we read it
+            continue
         if t and t not in out:
             out.append(t)
     return out
@@ -724,25 +736,64 @@ def s1():
 
 
 def s2():
-    login(TELEMARKETER)
+    login(FRESH_TM if FRESH_TM[0] else TELEMARKETER)
     open_leads()
     shot("Step2_TM_Leads")
     record("Step 2: Log in as TM-01 (first login) and open Leads - Leads page is displayed with the assigned leads", bool(rows()))
 
 
+# FRESH TELEMARKETER ACCOUNT - the only way to really test "first login gives exactly 10 leads".
+# Create a new Telemarketer (Add New User), do NOT log in with it anywhere else, and type its email and password here.
+# Leave it empty to keep using the Telemarketer account at the top of this file (then Step 3 compares with the previous run).
+FRESH_TM = ("garciaraicanlas18@gmail.com", "Qa#Agent401!2026")  # created by TC-017 (password from TC017_AddUser.py)
+
+SNAPSHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "TC008_previous_leads.json")
+
+
 def s3():
+    """Count only the leads that are NEW since the previous run (the list is saved in TC008_previous_leads.json).
+    The 'Distributed' column cannot be used: it shows the same text ('2 days ago') for every lead."""
+    import json
     hs, data = all_rows()
-    n = len(data)
     shot("Step3_TM_Leads")
-    names = []
     hs_l = [h.lower() for h in hs]
     name_idx = next((i for i, h in enumerate(hs_l) if "name" in h), 0)
+    id_idx = next((i for i, h in enumerate(hs_l) if h.strip() == "id"), None)
+    current = []
     for r in data:
-        names.append(r[name_idx] if name_idx < len(r) else (r[0] if r else ""))
-    batch.extend(names)
-    for i, nme in enumerate(names, 1):
-        info(f"Lead {i}: {nme}")
-    record(f"Step 3: Count the leads shown - TM-01 receives exactly {EXPECTED_BATCH} leads", n == EXPECTED_BATCH, f"TM-01 received {n} lead(s)")
+        nme = r[name_idx] if name_idx < len(r) else (r[0] if r else "")
+        lid = r[id_idx] if id_idx is not None and id_idx < len(r) else ""
+        current.append(f"{lid} | {nme}".strip(" |"))
+    if FRESH_TM[0]:  # fresh account: everything in the list came from the first-login distribution
+        batch.extend(current)
+        record(f"Step 3: Count the leads shown - TM-01 receives exactly {EXPECTED_BATCH} leads", len(current) == EXPECTED_BATCH,
+               f"TM-01 received {len(current)} lead(s)")
+        return
+    label = f"Step 3: Count the leads shown - TM-01 receives exactly {EXPECTED_BATCH} NEW leads (compared with the previous run)"
+    previous = None
+    try:
+        with open(SNAPSHOT, encoding="utf-8") as fh:
+            previous = json.load(fh).get("leads")
+    except Exception:
+        previous = None
+    try:
+        with open(SNAPSHOT, "w", encoding="utf-8") as fh:
+            json.dump({"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "leads": current}, fh, indent=1)
+    except Exception as e:
+        info(f"Could not save {SNAPSHOT}: {e}")
+    batch.extend(current)
+    if previous is None:
+        info(f"No previous run saved yet - this run's {len(current)} lead(s) are saved as the starting point.")
+        record(label, None, f"first run with this check: {len(current)} lead(s) saved as the starting point in TC008_previous_leads.json - run again after the next distribution")
+        return
+    new = [c for c in current if c not in previous]
+    gone = [c for c in previous if c not in current]
+    for i, c in enumerate(new, 1):
+        info(f"New lead {i}: {c}")
+    detail = f"{len(new)} new lead(s) since the previous run | before: {len(previous)}, now: {len(current)}"
+    if gone:
+        detail += f" | {len(gone)} lead(s) no longer in the list"
+    record(label, len(new) == EXPECTED_BATCH, detail)
 
 
 def s4():

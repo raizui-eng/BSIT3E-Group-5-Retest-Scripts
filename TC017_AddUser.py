@@ -31,7 +31,7 @@ from selenium.webdriver.support.ui import Select
 # ==========================================
 # TEST DATA (real site + real accounts)
 # ==========================================
-URL = "https://sortrleaddistribution-client.onrender.com/"
+URL = "https://automaticleaddistribution.onrender.com/"
 TELEMARKETER = ("raizagarcia2918@gmail.com", "ABCabc123!")
 LEAD_GEN = ("brianpatrickbravo@gmail.com", "ABCabc123!")
 TEAM_LEADER = ("bsit3e@gmail.com", "ABCabc123!")
@@ -136,10 +136,19 @@ def xp(t):
 
 
 def vis(by, sel):
+    """Visible elements. An element that disappears while we look (page re-draw) is simply skipped."""
+    out = []
     try:
-        return [e for e in driver.find_elements(by, sel) if e.is_displayed()]
+        found = driver.find_elements(by, sel)
     except Exception:
-        return []
+        return out
+    for e in found:
+        try:
+            if e.is_displayed():
+                out.append(e)
+        except Exception:
+            pass
+    return out
 
 
 def first_vis(by, sel, timeout=10):
@@ -341,7 +350,10 @@ def is_success(t):
 def feedback_texts():
     out = []
     for e in vis(By.CSS_SELECTOR, FEEDBACK_SEL):
-        t = (e.text or "").strip()
+        try:
+            t = (e.text or "").strip()
+        except Exception:  # the message disappeared while we read it
+            continue
         if t and t not in out:
             out.append(t)
     return out
@@ -995,11 +1007,19 @@ def s5():
 def s6():
     clear_popup()
     menu("Users")
-    box = first_vis(By.CSS_SELECTOR, 'input[placeholder="Search"]', 30)
-    if box:
-        set_text(box, NEW_NAME)
-        wait_loaded(10, PAUSE)
-    row = find_row(NEW_NAME, 15)
+    wait_loaded()
+    wait_table_ready(60)  # the Users list is slow: let it finish loading BEFORE searching
+    row = None
+    for term in (NEW_NAME, NEW_EMAIL):  # by name first, then by email
+        box = first_vis(By.CSS_SELECTOR, 'input[placeholder="Search"]', 30)
+        if box:
+            set_text(box, term)
+            wait_loaded(10, PAUSE)
+            wait_table_ready(30)
+        row = find_row(term, 45)  # search once and wait patiently - searching again cancels the answer on its way
+        if row:
+            break
+        info(f"not listed under {term!r} yet - trying the next search")
     hold_view(VIEW_HOLD / 2, "Step6_Users", "the Users list with the new user")
     if not row:
         record("Step 6: Open Users, find the new user and open View - Users list shows the user with role Telemarketer", False, "The new user is NOT in the Users list")
